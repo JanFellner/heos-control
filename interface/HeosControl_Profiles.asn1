@@ -1,0 +1,194 @@
+HEOS-Control-Profiles
+	{ iso(1) identified-organization(3) dod(6) internet(1) private(4) enterprise(1) estos(10924) heos-control(90) profiles(2) }
+
+-- @category Profiles
+-- @brief Named sets of speaker settings that can be activated
+-- @long
+-- A profile holds one entry per speaker (input, stop, volume). Activating a profile applies it to all
+-- speakers that are online. Speakers with the automation mode activeProfile apply their entry of the
+-- active profile when they come online.
+
+--~ Operation IDs: 5100 - 5199
+
+-- Methods:
+-- 		5100 asnHeosGetProfiles				- All profiles and the active one
+-- 		5101 asnHeosSetProfile				- Create or update a profile
+-- 		5102 asnHeosDeleteProfile			- Delete a profile
+-- 		5103 asnHeosActivateProfile			- Activate a profile (or none)
+
+-- Events:
+-- 		5150 asnHeosProfilesChanged			- Profiles or the active profile changed
+
+DEFINITIONS
+IMPLICIT TAGS ::=
+BEGIN
+
+IMPORTS
+AsnRequestError FROM UC-Server-Access-Protocol-Common;
+
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- ~ TYPES ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+-- @brief What a profile does with a speaker
+AsnHeosProfileAction ::= ENUMERATED
+{
+	none(0), -- Only the volume (if set)
+	input(1), -- Switch to u8sInput
+	stop(2) -- Stop playback
+}
+
+-- @brief Setting of one speaker inside a profile
+AsnHeosProfileEntry ::= SEQUENCE
+{
+	u8sDeviceID							UTF8String,
+	iAction								AsnHeosProfileAction,
+	u8sInput							UTF8String, -- Used for action input
+	iVolume								[0] INTEGER OPTIONAL, -- 0..100, absent = unchanged
+	...
+}
+
+-- @brief List of AsnHeosProfileEntry
+AsnHeosProfileEntryList ::= SEQUENCE OF AsnHeosProfileEntry
+
+-- @brief A named profile
+AsnHeosProfile ::= SEQUENCE
+{
+	u8sProfileID						UTF8String, -- Empty when creating a new profile
+	u8sName								UTF8String,
+	entries								AsnHeosProfileEntryList,
+	...
+}
+
+-- @brief List of AsnHeosProfile
+AsnHeosProfileList ::= SEQUENCE OF AsnHeosProfile
+
+-- @brief Outcome of applying a profile entry to a speaker
+AsnHeosProfileApplyResult ::= SEQUENCE
+{
+	u8sDeviceID							UTF8String,
+	bSuccess							BOOLEAN,
+	u8sError							[0] UTF8String OPTIONAL,
+	...
+}
+
+-- @brief List of AsnHeosProfileApplyResult
+AsnHeosProfileApplyResultList ::= SEQUENCE OF AsnHeosProfileApplyResult
+
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- ~ FUNCTION ~~~~~~~~~~~~~~ asnHeosGetProfiles ~~~~~~~~~~~~~~~~~~~~~~
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+-- @brief Argument for asnHeosGetProfiles
+AsnHeosGetProfilesArgument ::= SEQUENCE
+{
+	...
+}
+
+-- @brief Result for asnHeosGetProfiles
+AsnHeosGetProfilesResult ::= SEQUENCE
+{
+	profiles							AsnHeosProfileList,
+	u8sActiveProfileID					[0] UTF8String OPTIONAL,
+	...
+}
+
+-- @brief Returns all profiles and the id of the active one
+asnHeosGetProfiles OPERATION
+	ARGUMENT	arg AsnHeosGetProfilesArgument
+	RESULT		res AsnHeosGetProfilesResult
+	ERRORS		{AsnRequestError}
+::= 5100
+
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- ~ FUNCTION ~~~~~~~~~~~~~~~ asnHeosSetProfile ~~~~~~~~~~~~~~~~~~~~~~
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+-- @brief Argument for asnHeosSetProfile
+AsnHeosSetProfileArgument ::= SEQUENCE
+{
+	profile								AsnHeosProfile,
+	...
+}
+
+-- @brief Result for asnHeosSetProfile
+AsnHeosSetProfileResult ::= SEQUENCE
+{
+	profile								AsnHeosProfile, -- As stored (with id)
+	...
+}
+
+-- @brief Creates (empty u8sProfileID) or replaces a profile
+asnHeosSetProfile OPERATION
+	ARGUMENT	arg AsnHeosSetProfileArgument
+	RESULT		res AsnHeosSetProfileResult
+	ERRORS		{AsnRequestError}
+::= 5101
+
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- ~ FUNCTION ~~~~~~~~~~~~~ asnHeosDeleteProfile ~~~~~~~~~~~~~~~~~~~~~
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+-- @brief Argument for asnHeosDeleteProfile
+AsnHeosDeleteProfileArgument ::= SEQUENCE
+{
+	u8sProfileID						UTF8String,
+	...
+}
+
+-- @brief Result for asnHeosDeleteProfile
+AsnHeosDeleteProfileResult ::= SEQUENCE
+{
+	...
+}
+
+-- @brief Deletes a profile. Deleting the active profile leaves no profile active.
+asnHeosDeleteProfile OPERATION
+	ARGUMENT	arg AsnHeosDeleteProfileArgument
+	RESULT		res AsnHeosDeleteProfileResult
+	ERRORS		{AsnRequestError}
+::= 5102
+
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- ~ FUNCTION ~~~~~~~~~~~~ asnHeosActivateProfile ~~~~~~~~~~~~~~~~~~~~
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+-- @brief Argument for asnHeosActivateProfile
+AsnHeosActivateProfileArgument ::= SEQUENCE
+{
+	u8sProfileID						[0] UTF8String OPTIONAL, -- Absent = no profile active
+	...
+}
+
+-- @brief Result for asnHeosActivateProfile
+AsnHeosActivateProfileResult ::= SEQUENCE
+{
+	results								AsnHeosProfileApplyResultList, -- One entry per profile entry
+	...
+}
+
+-- @brief Activates a profile and applies it to all online speakers of the profile
+asnHeosActivateProfile OPERATION
+	ARGUMENT	arg AsnHeosActivateProfileArgument
+	RESULT		res AsnHeosActivateProfileResult
+	ERRORS		{AsnRequestError}
+::= 5103
+
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- ~ EVENT ~~~~~~~~~~~~~~~ asnHeosProfilesChanged ~~~~~~~~~~~~~~~~~~~~
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+-- @brief Argument for asnHeosProfilesChanged
+AsnHeosProfilesChangedArgument ::= SEQUENCE
+{
+	profiles							AsnHeosProfileList,
+	u8sActiveProfileID					[0] UTF8String OPTIONAL,
+	...
+}
+
+-- @brief Sent when a profile was added, changed, deleted or activated
+asnHeosProfilesChanged OPERATION
+	ARGUMENT	arg AsnHeosProfilesChangedArgument
+::= 5150
+
+END

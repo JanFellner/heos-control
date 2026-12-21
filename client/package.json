@@ -1,0 +1,28 @@
+{
+	"name": "heos-control-client",
+	"version": "1.0.0",
+	"type": "module",
+	"private": true,
+	"description": "HEOS control web UI (React, MUI, esnacc browser stubs)",
+	"scripts": {
+		"dev": "vite",
+		"build": "tsc -p . && vite build",
+		"preview": "vite preview"
+	},
+	"dependencies": {
+		"@emotion/react": "^11.14.0",
+		"@emotion/styled": "^11.14.1",
+		"@estos/asn1ts": "^3.2.5",
+		"@mui/icons-material": "^9.6.0",
+		"@mui/material": "^9.6.0",
+		"react": "^19.3.1",
+		"react-dom": "^19.3.1"
+	},
+	"devDependencies": {
+		"@types/react": "^19.3.4",
+		"@types/react-dom": "^19.3.0",
+		"@vitejs/plugin-react": "^6.3.1",
+		"typescript": "^6.0.3",
+		"vite": "^8.4.4"
+	}
+}

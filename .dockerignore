@@ -1,0 +1,6 @@
+**/node_modules
+**/dist
+server/src/stub
+server/test/stub
+client/src/stub
+.git

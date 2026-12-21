@@ -1,0 +1,450 @@
+HEOS-Control-Devices
+	{ iso(1) identified-organization(3) dod(6) internet(1) private(4) enterprise(1) estos(10924) heos-control(90) devices(1) }
+
+-- @category Devices
+-- @brief Discovered HEOS speakers, their live state and per device automations
+-- @long
+-- The server discovers HEOS speakers (SSDP, subnet scan, manual IPs) and keeps them until they are removed.
+-- Every speaker holds one CLI connection (TCP 1255) while it is powered. When a speaker comes online
+-- the configured automation runs (e.g. switch to the analog input).
+--
+-- Configuration (AsnHeosDevice) and runtime state (AsnHeosDeviceState) are separate so that frequent
+-- state updates do not resend the configuration.
+
+--~ Operation IDs: 5000 - 5099
+
+-- Methods:
+-- 		5000 asnHeosGetDevices				- All known devices, their state and the input catalog
+-- 		5001 asnHeosScan					- Start a discovery run
+-- 		5002 asnHeosAddHost					- Add a speaker by IP address
+-- 		5003 asnHeosRemoveDevice			- Forget a speaker
+-- 		5004 asnHeosSelectInput				- Switch a speaker to an input
+-- 		5005 asnHeosSetPlayState			- Play, pause, stop
+-- 		5006 asnHeosSetVolume				- Set the volume
+-- 		5007 asnHeosSetAutomation			- Store the power-on automation of a speaker
+-- 		5008 asnHeosRunAutomation			- Run the automation of a speaker now
+-- 		5009 asnHeosRefreshInputs			- Ask a speaker for its physical inputs
+
+-- Events:
+-- 		5050 asnHeosDeviceChanged			- A device was added or its configuration changed
+-- 		5051 asnHeosDeviceRemoved			- A device was removed
+-- 		5052 asnHeosDeviceStateChanged		- The runtime state of a device changed
+
+DEFINITIONS
+IMPLICIT TAGS ::=
+BEGIN
+
+IMPORTS
+AsnRequestError, AsnSystemTime FROM UC-Server-Access-Protocol-Common;
+
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- ~ TYPES ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+-- @brief A physical input of a speaker as used by the HEOS CLI (browse/play_input)
+AsnHeosInput ::= SEQUENCE
+{
+	u8sMid								UTF8String, -- HEOS input name, e.g. inputs/aux_in_1
+	u8sName								UTF8String, -- Display name
+	...
+}
+
+-- @brief List of AsnHeosInput
+AsnHeosInputList ::= SEQUENCE OF AsnHeosInput
+
+-- @brief What happens when a speaker comes online
+AsnHeosAutomationMode ::= ENUMERATED
+{
+	none(0), -- Nothing
+	custom(1), -- Use u8sInput / iVolume of the automation
+	activeProfile(2) -- Apply the entry of the currently active profile for this speaker
+}
+
+-- @brief Power-on automation of a speaker
+AsnHeosAutomation ::= SEQUENCE
+{
+	iMode								AsnHeosAutomationMode,
+	u8sInput							UTF8String, -- Input for mode custom, empty = do not switch
+	iDelaySec							INTEGER, -- Wait time after the speaker answers (0..300)
+	iRetries							INTEGER, -- Attempts, 5 seconds apart (1..30)
+	iVolume								[0] INTEGER OPTIONAL, -- Volume for mode custom (0..100), absent = unchanged
+	...
+}
+
+-- @brief Stored configuration of a speaker
+AsnHeosDevice ::= SEQUENCE
+{
+	u8sDeviceID							UTF8String, -- Stable id (serial number based if available)
+	iPid								INTEGER, -- HEOS player id
+	u8sName								UTF8String,
+	u8sModel							UTF8String,
+	u8sVersion							UTF8String,
+	u8sIP								UTF8String,
+	stFirstSeen							AsnSystemTime,
+	stLastSeen							AsnSystemTime,
+	automation							AsnHeosAutomation,
+	u8sSerial							[0] UTF8String OPTIONAL,
+	u8sNetwork							[1] UTF8String OPTIONAL, -- wired, wifi
+	...
+}
+
+-- @brief List of AsnHeosDevice
+AsnHeosDeviceList ::= SEQUENCE OF AsnHeosDevice
+
+-- @brief Connection state of the CLI link to a speaker
+AsnHeosConnectionState ::= ENUMERATED
+{
+	offline(0),
+	connecting(1),
+	online(2)
+}
+
+-- @brief Play state as reported by the speaker
+AsnHeosPlayState ::= ENUMERATED
+{
+	unknown(0),
+	play(1),
+	pause(2),
+	stop(3)
+}
+
+-- @brief State of the last automation run
+AsnHeosAutomationStatus ::= ENUMERATED
+{
+	idle(0),
+	waiting(1),
+	ok(2),
+	failed(3),
+	aborted(4)
+}
+
+-- @brief What the speaker is playing (player/get_now_playing_media)
+-- @ignorevalidation no-asn-optional-parameters
+AsnHeosNowPlaying ::= SEQUENCE
+{
+	u8sType								[0] UTF8String OPTIONAL, -- song, station
+	u8sSong								[1] UTF8String OPTIONAL,
+	u8sArtist							[2] UTF8String OPTIONAL,
+	u8sAlbum							[3] UTF8String OPTIONAL,
+	u8sStation							[4] UTF8String OPTIONAL,
+	u8sImageUrl							[5] UTF8String OPTIONAL,
+	u8sMid								[6] UTF8String OPTIONAL, -- for inputs this is the input name
+	...
+}
+
+-- @brief Runtime state of a speaker (not persisted)
+AsnHeosDeviceState ::= SEQUENCE
+{
+	u8sDeviceID							UTF8String,
+	iConnectionState					AsnHeosConnectionState,
+	iPlayState							AsnHeosPlayState,
+	iAutomationStatus					AsnHeosAutomationStatus,
+	nowPlaying							[0] AsnHeosNowPlaying OPTIONAL,
+	iVolume								[1] INTEGER OPTIONAL,
+	bMute								[2] BOOLEAN OPTIONAL,
+	inputs								[3] AsnHeosInputList OPTIONAL, -- Inputs reported by the speaker itself
+	stAutomationTime					[4] AsnSystemTime OPTIONAL,
+	stOnlineSince						[5] AsnSystemTime OPTIONAL,
+	u8sLastError						[6] UTF8String OPTIONAL,
+	...
+}
+
+-- @brief List of AsnHeosDeviceState
+AsnHeosDeviceStateList ::= SEQUENCE OF AsnHeosDeviceState
+
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- ~ FUNCTION ~~~~~~~~~~~~~~~ asnHeosGetDevices ~~~~~~~~~~~~~~~~~~~~~~
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+-- @brief Argument for asnHeosGetDevices
+AsnHeosGetDevicesArgument ::= SEQUENCE
+{
+	...
+}
+
+-- @brief Result for asnHeosGetDevices
+AsnHeosGetDevicesResult ::= SEQUENCE
+{
+	devices								AsnHeosDeviceList,
+	states								AsnHeosDeviceStateList,
+	inputCatalog						AsnHeosInputList, -- Generic HEOS input names as fallback
+	...
+}
+
+-- @brief Returns all known speakers with their runtime state
+asnHeosGetDevices OPERATION
+	ARGUMENT	arg AsnHeosGetDevicesArgument
+	RESULT		res AsnHeosGetDevicesResult
+	ERRORS		{AsnRequestError}
+::= 5000
+
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- ~ FUNCTION ~~~~~~~~~~~~~~~~~~ asnHeosScan ~~~~~~~~~~~~~~~~~~~~~~~~~
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+-- @brief Argument for asnHeosScan
+AsnHeosScanArgument ::= SEQUENCE
+{
+	...
+}
+
+-- @brief Result for asnHeosScan
+AsnHeosScanResult ::= SEQUENCE
+{
+	...
+}
+
+-- @brief Starts a discovery run (SSDP, configured subnets, manual IPs). Progress is reported by asnHeosScanStateChanged.
+asnHeosScan OPERATION
+	ARGUMENT	arg AsnHeosScanArgument
+	RESULT		res AsnHeosScanResult
+	ERRORS		{AsnRequestError}
+::= 5001
+
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- ~ FUNCTION ~~~~~~~~~~~~~~~~~ asnHeosAddHost ~~~~~~~~~~~~~~~~~~~~~~~
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+-- @brief Argument for asnHeosAddHost
+AsnHeosAddHostArgument ::= SEQUENCE
+{
+	u8sIP								UTF8String,
+	...
+}
+
+-- @brief Result for asnHeosAddHost
+AsnHeosAddHostResult ::= SEQUENCE
+{
+	...
+}
+
+-- @brief Probes an IP address and adds the speakers found there. The IP is kept in the settings (manual hosts).
+asnHeosAddHost OPERATION
+	ARGUMENT	arg AsnHeosAddHostArgument
+	RESULT		res AsnHeosAddHostResult
+	ERRORS		{AsnRequestError}
+::= 5002
+
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- ~ FUNCTION ~~~~~~~~~~~~~~ asnHeosRemoveDevice ~~~~~~~~~~~~~~~~~~~~~
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+-- @brief Argument for asnHeosRemoveDevice
+AsnHeosRemoveDeviceArgument ::= SEQUENCE
+{
+	u8sDeviceID							UTF8String,
+	...
+}
+
+-- @brief Result for asnHeosRemoveDevice
+AsnHeosRemoveDeviceResult ::= SEQUENCE
+{
+	...
+}
+
+-- @brief Forgets a speaker. A speaker that is still online is found again by the next discovery run.
+asnHeosRemoveDevice OPERATION
+	ARGUMENT	arg AsnHeosRemoveDeviceArgument
+	RESULT		res AsnHeosRemoveDeviceResult
+	ERRORS		{AsnRequestError}
+::= 5003
+
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- ~ FUNCTION ~~~~~~~~~~~~~~ asnHeosSelectInput ~~~~~~~~~~~~~~~~~~~~~~
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+-- @brief Argument for asnHeosSelectInput
+AsnHeosSelectInputArgument ::= SEQUENCE
+{
+	u8sDeviceID							UTF8String,
+	u8sInput							UTF8String, -- e.g. inputs/aux_in_1
+	...
+}
+
+-- @brief Result for asnHeosSelectInput
+AsnHeosSelectInputResult ::= SEQUENCE
+{
+	...
+}
+
+-- @brief Switches a speaker to one of its inputs (browse/play_input)
+asnHeosSelectInput OPERATION
+	ARGUMENT	arg AsnHeosSelectInputArgument
+	RESULT		res AsnHeosSelectInputResult
+	ERRORS		{AsnRequestError}
+::= 5004
+
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- ~ FUNCTION ~~~~~~~~~~~~~~ asnHeosSetPlayState ~~~~~~~~~~~~~~~~~~~~~
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+-- @brief Argument for asnHeosSetPlayState
+AsnHeosSetPlayStateArgument ::= SEQUENCE
+{
+	u8sDeviceID							UTF8String,
+	iPlayState							AsnHeosPlayState, -- play, pause or stop
+	...
+}
+
+-- @brief Result for asnHeosSetPlayState
+AsnHeosSetPlayStateResult ::= SEQUENCE
+{
+	...
+}
+
+-- @brief Sets the play state of a speaker
+asnHeosSetPlayState OPERATION
+	ARGUMENT	arg AsnHeosSetPlayStateArgument
+	RESULT		res AsnHeosSetPlayStateResult
+	ERRORS		{AsnRequestError}
+::= 5005
+
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- ~ FUNCTION ~~~~~~~~~~~~~~~ asnHeosSetVolume ~~~~~~~~~~~~~~~~~~~~~~~
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+-- @brief Argument for asnHeosSetVolume
+AsnHeosSetVolumeArgument ::= SEQUENCE
+{
+	u8sDeviceID							UTF8String,
+	iVolume								INTEGER, -- 0..100
+	...
+}
+
+-- @brief Result for asnHeosSetVolume
+AsnHeosSetVolumeResult ::= SEQUENCE
+{
+	...
+}
+
+-- @brief Sets the volume of a speaker
+asnHeosSetVolume OPERATION
+	ARGUMENT	arg AsnHeosSetVolumeArgument
+	RESULT		res AsnHeosSetVolumeResult
+	ERRORS		{AsnRequestError}
+::= 5006
+
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- ~ FUNCTION ~~~~~~~~~~~~~ asnHeosSetAutomation ~~~~~~~~~~~~~~~~~~~~~
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+-- @brief Argument for asnHeosSetAutomation
+AsnHeosSetAutomationArgument ::= SEQUENCE
+{
+	u8sDeviceID							UTF8String,
+	automation							AsnHeosAutomation,
+	...
+}
+
+-- @brief Result for asnHeosSetAutomation
+AsnHeosSetAutomationResult ::= SEQUENCE
+{
+	automation							AsnHeosAutomation, -- The stored (validated) automation
+	...
+}
+
+-- @brief Stores the power-on automation of a speaker
+asnHeosSetAutomation OPERATION
+	ARGUMENT	arg AsnHeosSetAutomationArgument
+	RESULT		res AsnHeosSetAutomationResult
+	ERRORS		{AsnRequestError}
+::= 5007
+
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- ~ FUNCTION ~~~~~~~~~~~~~ asnHeosRunAutomation ~~~~~~~~~~~~~~~~~~~~~
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+-- @brief Argument for asnHeosRunAutomation
+AsnHeosRunAutomationArgument ::= SEQUENCE
+{
+	u8sDeviceID							UTF8String,
+	...
+}
+
+-- @brief Result for asnHeosRunAutomation
+AsnHeosRunAutomationResult ::= SEQUENCE
+{
+	...
+}
+
+-- @brief Runs the automation of a speaker now (without delay). Fails if the speaker has no automation.
+asnHeosRunAutomation OPERATION
+	ARGUMENT	arg AsnHeosRunAutomationArgument
+	RESULT		res AsnHeosRunAutomationResult
+	ERRORS		{AsnRequestError}
+::= 5008
+
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- ~ FUNCTION ~~~~~~~~~~~~~ asnHeosRefreshInputs ~~~~~~~~~~~~~~~~~~~~~
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+-- @brief Argument for asnHeosRefreshInputs
+AsnHeosRefreshInputsArgument ::= SEQUENCE
+{
+	u8sDeviceID							UTF8String,
+	...
+}
+
+-- @brief Result for asnHeosRefreshInputs
+AsnHeosRefreshInputsResult ::= SEQUENCE
+{
+	inputs								AsnHeosInputList, -- Empty if the speaker does not report its inputs
+	...
+}
+
+-- @brief Asks the speaker for its physical inputs (browse source 1027)
+asnHeosRefreshInputs OPERATION
+	ARGUMENT	arg AsnHeosRefreshInputsArgument
+	RESULT		res AsnHeosRefreshInputsResult
+	ERRORS		{AsnRequestError}
+::= 5009
+
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- ~ EVENT ~~~~~~~~~~~~~~~~ asnHeosDeviceChanged ~~~~~~~~~~~~~~~~~~~~~
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+-- @brief Argument for asnHeosDeviceChanged
+AsnHeosDeviceChangedArgument ::= SEQUENCE
+{
+	device								AsnHeosDevice,
+	...
+}
+
+-- @brief Sent when a device was found or its configuration changed
+asnHeosDeviceChanged OPERATION
+	ARGUMENT	arg AsnHeosDeviceChangedArgument
+::= 5050
+
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- ~ EVENT ~~~~~~~~~~~~~~~~ asnHeosDeviceRemoved ~~~~~~~~~~~~~~~~~~~~~
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+-- @brief Argument for asnHeosDeviceRemoved
+AsnHeosDeviceRemovedArgument ::= SEQUENCE
+{
+	u8sDeviceID							UTF8String,
+	...
+}
+
+-- @brief Sent when a device was removed
+asnHeosDeviceRemoved OPERATION
+	ARGUMENT	arg AsnHeosDeviceRemovedArgument
+::= 5051
+
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- ~ EVENT ~~~~~~~~~~~~~ asnHeosDeviceStateChanged ~~~~~~~~~~~~~~~~~~~
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+-- @brief Argument for asnHeosDeviceStateChanged
+AsnHeosDeviceStateChangedArgument ::= SEQUENCE
+{
+	state								AsnHeosDeviceState,
+	...
+}
+
+-- @brief Sent when the runtime state of a device changed (online, now playing, volume, automation)
+asnHeosDeviceStateChanged OPERATION
+	ARGUMENT	arg AsnHeosDeviceStateChangedArgument
+::= 5052
+
+END

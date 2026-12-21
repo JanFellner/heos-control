@@ -1,0 +1,39 @@
+{
+	"name": "heos-control-server",
+	"version": "1.0.0",
+	"type": "module",
+	"private": true,
+	"description": "HEOS speaker control service (ROSE/ASN.1 via esnacc, Express)",
+	"engines": {
+		"node": ">=26"
+	},
+	"scripts": {
+		"build": "tsc -p .",
+		"start": "node index.js",
+		"dev": "tsc-watch --onSuccess \"node index.js\"",
+		"test": "node --test --test-concurrency=1 dist/test/integration.test.js"
+	},
+	"dependencies": {
+		"@estos/asn1ts": "^3.2.5",
+		"cors": "^2.8.6",
+		"date-fns": "^4.1.0",
+		"dotenv": "^17.4.2",
+		"envalid": "^8.1.0",
+		"express": "^5.2.1",
+		"pino": "^10.1.0",
+		"uuid": "^13.0.0",
+		"ws": "^8.21.0"
+	},
+	"devDependencies": {
+		"@types/cors": "^2.8.19",
+		"@types/express": "^5.0.6",
+		"@types/node": "^26.0.1",
+		"@types/ws": "^8.18.1",
+		"tsc-watch": "^7.1.1",
+		"typescript": "^6.0.3"
+	},
+	"files": [
+		"dist/src",
+		"index.js"
+	]
+}

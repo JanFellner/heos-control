@@ -1,0 +1,168 @@
+HEOS-Control-System
+	{ iso(1) identified-organization(3) dod(6) internet(1) private(4) enterprise(1) estos(10924) heos-control(90) system(3) }
+
+-- @category System
+-- @brief Server settings, discovery state and the event log
+
+--~ Operation IDs: 5200 - 5299
+
+-- Methods:
+-- 		5200 asnHeosGetSystemState			- Settings, log and scan state
+-- 		5201 asnHeosSetSettings				- Store the settings
+
+-- Events:
+-- 		5250 asnHeosSettingsChanged			- Settings changed
+-- 		5251 asnHeosLogEntryAdded			- A new log entry
+-- 		5252 asnHeosScanStateChanged		- Discovery started or finished
+
+DEFINITIONS
+IMPLICIT TAGS ::=
+BEGIN
+
+IMPORTS
+AsnRequestError, AsnSystemTime, UTF8StringList FROM UC-Server-Access-Protocol-Common;
+
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- ~ TYPES ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+-- @brief Server settings
+AsnHeosSettings ::= SEQUENCE
+{
+	iScanIntervalSec					INTEGER, -- Discovery interval (>= 30)
+	iReconnectIntervalSec				INTEGER, -- How often an offline speaker is probed (>= 2)
+	bTriggerOnStartup					BOOLEAN, -- Run automations for speakers that are already on when the server starts
+	subnets								UTF8StringList, -- CIDR ranges (/22../32) for the TCP scan, e.g. for other VLANs
+	manualHosts							UTF8StringList, -- Fixed IP addresses
+	...
+}
+
+-- @brief Severity of a log entry
+AsnHeosLogLevel ::= ENUMERATED
+{
+	info(0),
+	warn(1),
+	error(2)
+}
+
+-- @brief One log entry
+AsnHeosLogEntry ::= SEQUENCE
+{
+	stTime								AsnSystemTime,
+	iLevel								AsnHeosLogLevel,
+	u8sMessage							UTF8String,
+	...
+}
+
+-- @brief List of AsnHeosLogEntry
+AsnHeosLogEntryList ::= SEQUENCE OF AsnHeosLogEntry
+
+-- @brief Discovery state
+AsnHeosScanState ::= SEQUENCE
+{
+	bScanning							BOOLEAN,
+	stLastScan							[0] AsnSystemTime OPTIONAL,
+	iLastScanHosts						[1] INTEGER OPTIONAL, -- Hosts answering in the last run
+	...
+}
+
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- ~ FUNCTION ~~~~~~~~~~~~ asnHeosGetSystemState ~~~~~~~~~~~~~~~~~~~~~
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+-- @brief Argument for asnHeosGetSystemState
+AsnHeosGetSystemStateArgument ::= SEQUENCE
+{
+	...
+}
+
+-- @brief Result for asnHeosGetSystemState
+AsnHeosGetSystemStateResult ::= SEQUENCE
+{
+	settings							AsnHeosSettings,
+	scanState							AsnHeosScanState,
+	log									AsnHeosLogEntryList, -- Newest last
+	...
+}
+
+-- @brief Returns settings, discovery state and the recent log
+asnHeosGetSystemState OPERATION
+	ARGUMENT	arg AsnHeosGetSystemStateArgument
+	RESULT		res AsnHeosGetSystemStateResult
+	ERRORS		{AsnRequestError}
+::= 5200
+
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- ~ FUNCTION ~~~~~~~~~~~~~~ asnHeosSetSettings ~~~~~~~~~~~~~~~~~~~~~~
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+-- @brief Argument for asnHeosSetSettings
+AsnHeosSetSettingsArgument ::= SEQUENCE
+{
+	settings							AsnHeosSettings,
+	...
+}
+
+-- @brief Result for asnHeosSetSettings
+AsnHeosSetSettingsResult ::= SEQUENCE
+{
+	settings							AsnHeosSettings, -- As stored (validated)
+	...
+}
+
+-- @brief Validates and stores the settings. Invalid CIDR or IP values are rejected with AsnRequestError.
+asnHeosSetSettings OPERATION
+	ARGUMENT	arg AsnHeosSetSettingsArgument
+	RESULT		res AsnHeosSetSettingsResult
+	ERRORS		{AsnRequestError}
+::= 5201
+
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- ~ EVENT ~~~~~~~~~~~~~~~ asnHeosSettingsChanged ~~~~~~~~~~~~~~~~~~~~
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+-- @brief Argument for asnHeosSettingsChanged
+AsnHeosSettingsChangedArgument ::= SEQUENCE
+{
+	settings							AsnHeosSettings,
+	...
+}
+
+-- @brief Sent when the settings changed
+asnHeosSettingsChanged OPERATION
+	ARGUMENT	arg AsnHeosSettingsChangedArgument
+::= 5250
+
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- ~ EVENT ~~~~~~~~~~~~~~~~ asnHeosLogEntryAdded ~~~~~~~~~~~~~~~~~~~~~
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+-- @brief Argument for asnHeosLogEntryAdded
+AsnHeosLogEntryAddedArgument ::= SEQUENCE
+{
+	entry								AsnHeosLogEntry,
+	...
+}
+
+-- @brief Sent for every new log entry
+asnHeosLogEntryAdded OPERATION
+	ARGUMENT	arg AsnHeosLogEntryAddedArgument
+::= 5251
+
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- ~ EVENT ~~~~~~~~~~~~~~ asnHeosScanStateChanged ~~~~~~~~~~~~~~~~~~~~
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+-- @brief Argument for asnHeosScanStateChanged
+AsnHeosScanStateChangedArgument ::= SEQUENCE
+{
+	scanState							AsnHeosScanState,
+	...
+}
+
+-- @brief Sent when a discovery run starts or ends
+asnHeosScanStateChanged OPERATION
+	ARGUMENT	arg AsnHeosScanStateChangedArgument
+::= 5252
+
+END

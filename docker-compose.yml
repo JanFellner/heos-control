@@ -1,0 +1,17 @@
+services:
+  heos-control:
+    build: .
+    image: heos-control:latest
+    container_name: heos-control
+    # Host network: SSDP discovery (multicast) and the power-on announcements of the speakers need it
+    network_mode: host
+    environment:
+      HEOS_HTTP_PORT: "8080"
+      HEOS_LOG_LEVEL: "info"
+      TZ: "Europe/Berlin"
+    volumes:
+      - heos-data:/data
+    restart: unless-stopped
+
+volumes:
+  heos-data:
